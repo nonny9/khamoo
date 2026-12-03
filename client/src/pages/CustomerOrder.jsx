@@ -1,0 +1,352 @@
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { io } from 'socket.io-client';
+import {
+  ShoppingCart,
+  Plus,
+  Minus,
+  Send,
+  Clock,
+  ChefHat,
+  CheckCircle2,
+  X,
+  MessageSquarePlus,
+} from 'lucide-react';
+import api from '../api/axios';
+
+const CATEGORIES = ['ทั้งหมด', 'ขาหมู', 'ข้าวกะเพรา', 'เมนูเส้น', 'ทานเล่น', 'เครื่องดื่ม'];
+
+export default function CustomerOrder() {
+  const { tableNumber } = useParams();
+  const [menus, setMenus] = useState([]);
+  const [selectedCat, setSelectedCat] = useState('ทั้งหมด');
+  const [cart, setCart] = useState([]);
+  const [showCart, setShowCart] = useState(false);
+  const [activeOrders, setActiveOrders] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [orderSuccess, setOrderSuccess] = useState(false);
+
+  const fetchMenus = async () => {
+    try {
+      const res = await api.get('/menus');
+      setMenus(res.data);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    fetchMenus();
+
+    // เชื่อมต่อ Socket.io เพื่ออัปเดตเมนูหมด และสถานะอาหารของโต๊ะนี้แบบ Real-time
+    const socket = io('http://localhost:5000');
+    socket.on('menu_updated', () => fetchMenus());
+    socket.on('order_status_updated', (updatedOrder) => {
+      if (String(updatedOrder.table_number) === String(tableNumber)) {
+        setActiveOrders((prev) =>
+          prev.map((o) => (o._id === updatedOrder._id ? updatedOrder : o))
+        );
+      }
+    });
+
+    return () => socket.disconnect();
+  }, [tableNumber]);
+
+  // เพิ่มเมนูลงตะกร้าในคลิกเดียว
+  const addToCart = (menu) => {
+    if (menu.status !== 'available') return;
+    setCart((prev) => {
+      const existing = prev.find((item) => item.menu_id === menu._id);
+      if (existing) {
+        return prev.map((item) =>
+          item.menu_id === menu._id ? { ...item, quantity: item.quantity + 1 } : item
+        );
+      }
+      return [
+        ...prev,
+        { menu_id: menu._id, name: menu.name, price: menu.price, quantity: 1, note: '' },
+      ];
+    });
+  };
+
+  const updateQty = (menuId, delta) => {
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          item.menu_id === menuId ? { ...item, quantity: item.quantity + delta } : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const updateNote = (menuId, note) => {
+    setCart((prev) =>
+      prev.map((item) => (item.menu_id === menuId ? { ...item, note } : item))
+    );
+  };
+
+  const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const totalAmount = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+  // ส่งออเดอร์เข้าครัว
+  const handleSendOrder = async () => {
+    if (cart.length === 0) return;
+    setSubmitting(true);
+    try {
+      const res = await api.post('/orders', {
+        table_number: Number(tableNumber),
+        items: cart.map(({ menu_id, quantity, note }) => ({ menu_id, quantity, note })),
+      });
+      setActiveOrders((prev) => [res.data, ...prev]);
+      setCart([]);
+      setShowCart(false);
+      setOrderSuccess(true);
+      setTimeout(() => setOrderSuccess(false), 3000);
+    } catch (err) {
+      alert(err.response?.data?.message || 'ส่งรายการไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const filteredMenus = menus.filter(
+    (m) => selectedCat === 'ทั้งหมด' || m.category === selectedCat
+  );
+
+  return (
+    <div className="min-h-screen bg-[#FDFBF7] pb-28 max-w-lg mx-auto shadow-xl border-x border-stone-200">
+      {/* Header ร้าน + เลขโต๊ะ */}
+      <header className="bg-[#5A1515] text-white p-4 sticky top-0 z-20 shadow-md">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-xl">
+              🐷
+            </div>
+            <div>
+              <h1 className="font-bold text-base leading-tight">ขาหมูเราเพราให้</h1>
+              <p className="text-xs text-amber-300">อร่อยเข้มข้น ทุกจานประทับใจ</p>
+            </div>
+          </div>
+          <div className="bg-amber-400 text-[#5A1515] font-extrabold px-3.5 py-1.5 rounded-xl text-sm shadow">
+            โต๊ะ {tableNumber}
+          </div>
+        </div>
+
+        {/* แถบหมวดหมู่ */}
+        <div className="flex gap-2 overflow-x-auto pt-3 pb-1 no-scrollbar">
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setSelectedCat(cat)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                selectedCat === cat
+                  ? 'bg-amber-400 text-[#5A1515]'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* แจ้งเตือนส่งออเดอร์สำเร็จ */}
+      {orderSuccess && (
+        <div className="m-4 p-3.5 bg-emerald-600 text-white rounded-2xl text-sm font-semibold text-center shadow-lg animate-bounce">
+          ส่งรายการเข้าครัวเรียบร้อยแล้ว! กำลังเตรียมอาหารให้คุณครับ
+        </div>
+      )}
+
+      {/* แถบติดตามสถานะออเดอร์ของโต๊ะนี้ (แสดงทันทีเมื่อสั่งแล้ว) */}
+      {activeOrders.length > 0 && (
+        <div className="p-4 bg-amber-50 border-b border-amber-200">
+          <p className="text-xs font-bold text-amber-900 mb-2">สถานะออเดอร์โต๊ะ {tableNumber}</p>
+          <div className="space-y-2">
+            {activeOrders.map((ord) => (
+              <div
+                key={ord._id}
+                className="bg-white p-3 rounded-xl border border-amber-200 flex items-center justify-between text-xs shadow-sm"
+              >
+                <div>
+                  <p className="font-bold text-gray-800">#{ord.order_number}</p>
+                  <p className="text-gray-500 mt-0.5">
+                    {ord.items.map((i) => `${i.menu_name} x${i.quantity}`).join(', ')}
+                  </p>
+                </div>
+                <span
+                  className={`px-3 py-1.5 rounded-full font-bold flex items-center gap-1 ${
+                    ord.status === 'pending'
+                      ? 'bg-blue-100 text-blue-700'
+                      : ord.status === 'cooking'
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  {ord.status === 'pending' && <><Clock className="w-3.5 h-3.5" /> รอทำ</>}
+                  {ord.status === 'cooking' && <><ChefHat className="w-3.5 h-3.5" /> กำลังทำ</>}
+                  {(ord.status === 'ready' || ord.status === 'served') && (
+                    <><CheckCircle2 className="w-3.5 h-3.5" /> เสร็จแล้ว</>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* รายการเมนูอาหาร */}
+      <div className="p-4 space-y-3">
+        {filteredMenus.map((menu) => {
+          const inCart = cart.find((c) => c.menu_id === menu._id);
+          const isOut = menu.status !== 'available';
+
+          return (
+            <div
+              key={menu._id}
+              className={`bg-white p-3 rounded-2xl border border-stone-200 shadow-sm flex items-center gap-3.5 ${
+                isOut ? 'opacity-50' : ''
+              }`}
+            >
+              <img
+                src={
+                  menu.image_url ||
+                  'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=300&auto=format&fit=crop'
+                }
+                alt={menu.name}
+                className="w-20 h-20 rounded-xl object-cover shrink-0 border border-stone-100"
+              />
+              <div className="flex-1 min-w-0">
+                <span className="text-[10px] font-semibold px-2 py-0.5 bg-stone-100 text-gray-600 rounded">
+                  {menu.category}
+                </span>
+                <h3 className="font-bold text-gray-800 text-base truncate mt-1">{menu.name}</h3>
+                <p className="font-extrabold text-[#6B1D1D] text-base mt-1">฿{menu.price}</p>
+              </div>
+
+              {/* ปุ่มเพิ่ม-ลดจำนวนทันที */}
+              <div>
+                {isOut ? (
+                  <span className="px-3 py-1.5 bg-red-100 text-red-700 text-xs font-bold rounded-xl">
+                    หมดชั่วคราว
+                  </span>
+                ) : inCart ? (
+                  <div className="flex items-center gap-2 bg-stone-100 p-1 rounded-xl">
+                    <button
+                      onClick={() => updateQty(menu._id, -1)}
+                      className="w-7 h-7 rounded-lg bg-white text-gray-700 flex items-center justify-center shadow-sm cursor-pointer"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="font-bold text-sm w-5 text-center">{inCart.quantity}</span>
+                    <button
+                      onClick={() => updateQty(menu._id, 1)}
+                      className="w-7 h-7 rounded-lg bg-[#6B1D1D] text-white flex items-center justify-center shadow-sm cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => addToCart(menu)}
+                    className="w-10 h-10 rounded-xl bg-[#6B1D1D] hover:bg-[#521414] text-white flex items-center justify-center shadow-md cursor-pointer"
+                  >
+                    <Plus className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* แถบตะกร้าด้านล่างลอยค้างไว้ตลอด */}
+      {totalItems > 0 && (
+        <div className="fixed bottom-4 inset-x-4 max-w-md mx-auto z-30">
+          <button
+            onClick={() => setShowCart(true)}
+            className="w-full bg-[#6B1D1D] hover:bg-[#521414] text-white py-3.5 px-5 rounded-2xl shadow-2xl flex items-center justify-between font-bold cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="bg-amber-400 text-[#5A1515] w-7 h-7 rounded-lg flex items-center justify-center text-sm font-extrabold">
+                {totalItems}
+              </div>
+              <span>ดูตะกร้าและส่งออเดอร์</span>
+            </div>
+            <span className="text-lg">฿{totalAmount.toLocaleString()}</span>
+          </button>
+        </div>
+      )}
+
+      {/* หน้าต่างสรุปตะกร้า & ใส่หมายเหตุ */}
+      {showCart && (
+        <div className="fixed inset-0 bg-black/60 z-40 flex items-end justify-center">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl p-6 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                <ShoppingCart className="w-5 h-5 text-[#6B1D1D]" /> รายการที่เลือก (โต๊ะ {tableNumber})
+              </h3>
+              <button onClick={() => setShowCart(false)} className="p-1.5 rounded-full hover:bg-gray-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto py-4 space-y-4">
+              {cart.map((item) => (
+                <div key={item.menu_id} className="bg-stone-50 p-3.5 rounded-2xl border border-stone-200">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-bold text-gray-800">{item.name}</p>
+                      <p className="text-sm text-[#6B1D1D] font-semibold">
+                        ฿{item.price * item.quantity}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => updateQty(item.menu_id, -1)}
+                        className="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <span className="font-bold w-6 text-center">{item.quantity}</span>
+                      <button
+                        onClick={() => updateQty(item.menu_id, 1)}
+                        className="w-7 h-7 rounded-lg bg-[#6B1D1D] text-white flex items-center justify-center"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <MessageSquarePlus className="w-4 h-4 text-gray-400 shrink-0" />
+                    <input
+                      type="text"
+                      placeholder="หมายเหตุ เช่น ไม่ผักดอง, เผ็ดน้อย, ไข่ดาว..."
+                      value={item.note}
+                      onChange={(e) => updateNote(item.menu_id, e.target.value)}
+                      className="w-full text-xs bg-white px-3 py-1.5 rounded-lg border border-stone-200 outline-none focus:border-[#6B1D1D]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-gray-200">
+              <div className="flex justify-between text-base font-bold mb-3">
+                <span>ยอดรวมทั้งหมด</span>
+                <span className="text-[#6B1D1D] text-xl">฿{totalAmount.toLocaleString()}</span>
+              </div>
+              <button
+                onClick={handleSendOrder}
+                disabled={submitting}
+                className="w-full bg-[#6B1D1D] hover:bg-[#521414] text-white font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-5 h-5" />
+                <span>{submitting ? 'กำลังส่งเข้าครัว...' : 'ยืนยันส่งเข้าครัวทันที'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,36 @@
+const mongoose = require('mongoose');
+
+const orderSchema = new mongoose.Schema({
+  order_number: { type: String },
+  table_number: { type: Number, required: true },
+  status: {
+    type: String,
+    enum: ['pending', 'cooking', 'ready', 'completed', 'cancelled', 'served'],
+    default: 'pending',
+  },
+  items: [
+    {
+      menu_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Menu', required: true },
+      menu_name: { type: String, required: true },
+      quantity: { type: Number, required: true, min: 1 },
+      price: { type: Number, required: true },
+      note: { type: String, default: '' },
+    },
+  ],
+  total_amount: { type: Number, required: true },
+  payment_status: {
+    type: String,
+    enum: ['unpaid', 'paid'],
+    default: 'unpaid',
+  },
+  payment_method: {
+    type: String,
+    enum: ['Cash', 'PromptPay'],
+  },
+}, { timestamps: true });
+
+// เพิ่ม Index เพื่อช่วยให้หน้าครัว (KDS) และหน้าแคชเชียร์ดึงบิลของวันนี้ได้รวดเร็ว
+orderSchema.index({ createdAt: -1 });
+orderSchema.index({ table_number: 1, payment_status: 1 });
+
+module.exports = mongoose.model('Order', orderSchema);
