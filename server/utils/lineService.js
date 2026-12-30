@@ -1,4 +1,14 @@
 const LINE_PUSH_URL = 'https://api.line.me/v2/bot/message/push';
+const sendOrderStatusNotification = async (order) => {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+
+  console.log('LINE DEBUG:', {
+    hasToken: Boolean(token),
+    userId: order?.line_user_id,
+    status: order?.status,
+  });
+
+  if (!token || !order?.line_user_id) return;
 
 const STATUS_MESSAGES = {
   cooking: 'กำลังปรุงอาหารให้คุณอยู่ครับ',
