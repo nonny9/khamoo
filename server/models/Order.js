@@ -27,6 +27,15 @@ const orderSchema = new mongoose.Schema({
     type: String,
     enum: ['Cash', 'PromptPay'],
   },
+  // ข้อมูลลูกค้าจาก LINE (ถ้าสั่งแบบ Walk-in / Guest จะเป็น null)
+  line_user_id: {
+    type: String,
+    default: null,
+  },
+  line_display_name: {
+    type: String,
+    default: '',
+  },
 }, { timestamps: true });
 
 // เพิ่ม Index เพื่อช่วยให้หน้าครัว (KDS) และหน้าแคชเชียร์ดึงบิลของวันนี้ได้รวดเร็ว

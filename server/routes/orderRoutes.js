@@ -14,7 +14,7 @@ router.post('/', async (req, res) => {
   try {
     // รับได้ทั้ง table_number หรือ table_no
     const table_number = req.body.table_number || req.body.table_no;
-    const { items } = req.body;
+    const { items, line_user_id, line_display_name } = req.body;
 
     if (!table_number) {
       return res.status(400).json({ message: 'กรุณาระบุเลขโต๊ะ (table_number)' });
@@ -67,7 +67,7 @@ router.post('/', async (req, res) => {
           }
         }
       }
-    } // <-- จบลูป for (const item of items) ตรงนี้
+    }
 
     const order_number = `ORD-${Date.now().toString().slice(-6)}`;
 
@@ -77,6 +77,8 @@ router.post('/', async (req, res) => {
       items: orderItems,
       total_amount,
       status: 'pending',
+      line_user_id: line_user_id || null,
+      line_display_name: line_display_name || '',
     });
 
     const io = req.app.get('io');

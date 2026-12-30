@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
+import liff from '@line/liff';
 import {
   ShoppingCart,
   Plus,
@@ -14,10 +15,15 @@ import {
 } from 'lucide-react';
 import api from '../api/axios';
 
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+const LIFF_ID = import.meta.env.VITE_LIFF_ID;
 const CATEGORIES = ['ทั้งหมด', 'ขาหมู', 'ข้าวกะเพรา', 'เมนูเส้น', 'ทานเล่น', 'เครื่องดื่ม'];
 
 export default function CustomerOrder() {
-  const { tableNumber } = useParams();
+  const { tableNumber: paramTable } = useParams();
+  const [searchParams] = useSearchParams();
+  const tableNumber = paramTable || searchParams.get('table') || '1';
+
   const [menus, setMenus] = useState([]);
   const [selectedCat, setSelectedCat] = useState('ทั้งหมด');
   const [cart, setCart] = useState([]);
@@ -25,6 +31,10 @@ export default function CustomerOrder() {
   const [activeOrders, setActiveOrders] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState(false);
+
+  // ข้อมูล LINE LIFF (ถ้าเป็นลูกค้า Walk-in / Guest จะเป็น null)
+  const [lineProfile, setLineProfile] = useState(null);
+  const [isInLine, setIsInLine] = useState(false);
 
   const fetchMenus = async () => {
     try {
@@ -35,11 +45,30 @@ export default function CustomerOrder() {
     }
   };
 
+  // เริ่มต้น LINE LIFF แบบไม่บังคับ (หุ้ม try/catch เพื่อให้ Guest ใช้งานได้ปกติ)
+  useEffect(() => {
+    const initLiff = async () => {
+      if (!LIFF_ID) return;
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        setIsInLine(liff.isInClient());
+        if (liff.isLoggedIn()) {
+          const profile = await liff.getProfile();
+          setLineProfile(profile);
+        }
+      } catch (err) {
+        console.warn('ใช้งานแบบ Guest Mode (ไม่ได้เปิดผ่าน LINE LIFF):', err.message);
+      }
+    };
+
+    initLiff();
+  }, []);
+
   useEffect(() => {
     fetchMenus();
 
     // เชื่อมต่อ Socket.io เพื่ออัปเดตเมนูหมด และสถานะอาหารของโต๊ะนี้แบบ Real-time
-    const socket = io('http://localhost:5000');
+    const socket = io(SOCKET_URL);
     socket.on('menu_updated', () => fetchMenus());
     socket.on('order_status_updated', (updatedOrder) => {
       if (String(updatedOrder.table_number) === String(tableNumber)) {
@@ -96,6 +125,8 @@ export default function CustomerOrder() {
       const res = await api.post('/orders', {
         table_number: Number(tableNumber),
         items: cart.map(({ menu_id, quantity, note }) => ({ menu_id, quantity, note })),
+        line_user_id: lineProfile?.userId || null,
+        line_display_name: lineProfile?.displayName || '',
       });
       setActiveOrders((prev) => [res.data, ...prev]);
       setCart([]);
@@ -150,6 +181,33 @@ export default function CustomerOrder() {
         </div>
       </header>
 
+      {/* แถบต้อนรับลูกค้า LINE หรือปุ่มทางเลือกเสริมสำหรับ Guest */}
+      <div className="px-4 pt-3">
+        {lineProfile ? (
+          <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl">
+            {lineProfile.pictureUrl && (
+              <img
+                src={lineProfile.pictureUrl}
+                alt={lineProfile.displayName}
+                className="w-7 h-7 rounded-full object-cover border border-emerald-300"
+              />
+            )}
+            <span className="text-xs font-semibold text-emerald-800">
+              สวัสดีคุณ {lineProfile.displayName} • เชื่อมต่อ LINE แล้ว
+            </span>
+          </div>
+        ) : (
+          !isInLine && LIFF_ID && (
+            <a
+              href={`https://liff.line.me/${LIFF_ID}?table=${tableNumber}`}
+              className="block text-center text-xs font-semibold text-[#06C755] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition"
+            >
+              เปิดผ่าน LINE เพื่อรับแจ้งเตือนสถานะอาหารและใบเสร็จ
+            </a>
+          )
+        )}
+      </div>
+
       {/* แจ้งเตือนส่งออเดอร์สำเร็จ */}
       {orderSuccess && (
         <div className="m-4 p-3.5 bg-emerald-600 text-white rounded-2xl text-sm font-semibold text-center shadow-lg animate-bounce">
@@ -159,7 +217,7 @@ export default function CustomerOrder() {
 
       {/* แถบติดตามสถานะออเดอร์ของโต๊ะนี้ (แสดงทันทีเมื่อสั่งแล้ว) */}
       {activeOrders.length > 0 && (
-        <div className="p-4 bg-amber-50 border-b border-amber-200">
+        <div className="p-4 mt-2 bg-amber-50 border-y border-amber-200">
           <p className="text-xs font-bold text-amber-900 mb-2">สถานะออเดอร์โต๊ะ {tableNumber}</p>
           <div className="space-y-2">
             {activeOrders.map((ord) => (
