@@ -6,6 +6,7 @@ const Ingredient = require('../models/Ingredient');
 const Transaction = require('../models/Transaction');
 const { protect, authorize } = require('../middleware/authMiddleware');
 const { convertUnit } = require('../utils/unitConverter');
+const { sendOrderStatusNotification } = require('../utils/lineService');
 
 const router = express.Router();
 
@@ -65,6 +66,15 @@ router.post('/', async (req, res) => {
             const io = req.app.get('io');
             if (io) io.emit('low_stock_alert', updatedIng);
           }
+
+                    // แจ้งเตือนสถานะออเดอร์เปลี่ยนแบบ Real-time
+          const io = req.app.get('io');
+          if (io) io.emit('order_status_updated', order);
+
+          // ส่งแจ้งเตือนเข้าแชท LINE ลูกค้า (ถ้าเป็น Guest จะข้ามไปเอง)
+          sendOrderStatusNotification(order);
+
+          res.json(order);
         }
       }
     }
