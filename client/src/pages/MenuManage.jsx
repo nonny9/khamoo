@@ -1,17 +1,52 @@
 import { useEffect, useState } from 'react';
-import { Plus, Trash2, Search, CheckCircle, XCircle } from 'lucide-react';
+import { Plus, Trash2, Search, CheckCircle, XCircle, Upload, Image as ImageIcon } from 'lucide-react';
 import AdminLayout from '../components/AdminLayout';
 import api from '../api/axios';
 
 const CATEGORIES = ['ทั้งหมด', 'ขาหมู', 'ข้าวกะเพรา', 'เมนูเส้น', 'ทานเล่น', 'เครื่องดื่ม'];
+
+// ฟังก์ชันย่อขนาดและบีบอัดรูปภาพด้วย Canvas ให้เหลือขนาดเล็ก (~40-70 KB)
+function compressImage(file, maxWidth = 600, quality = 0.7) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target.result;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // แปลงเป็นไฟล์ JPEG ที่บีบอัดแล้ว
+        const compressedBase64 = canvas.toDataURL('image/jpeg', quality);
+        resolve(compressedBase64);
+      };
+      img.onerror = (err) => reject(err);
+    };
+    reader.onerror = (err) => reject(err);
+  });
+}
 
 export default function MenuManage() {
   const [menus, setMenus] = useState([]);
   const [selectedCat, setSelectedCat] = useState('ทั้งหมด');
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [compressInfo, setCompressInfo] = useState('');
 
-  // ฟอร์มเพิ่มเมนูใหม่ (กรอกสั้นๆ 4 ช่องจบ)
+  // ฟอร์มเพิ่มเมนูใหม่
   const [form, setForm] = useState({
     name: '',
     category: 'ขาหมู',
@@ -32,6 +67,34 @@ export default function MenuManage() {
     fetchMenus();
   }, []);
 
+  // จัดการเมื่อเลือกไฟล์รูปภาพจากเครื่อง
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('กรุณาเลือกไฟล์รูปภาพเท่านั้น');
+      return;
+    }
+
+    try {
+      const originalKB = (file.size / 1024).toFixed(1);
+      const compressedDataUrl = await compressImage(file, 600, 0.7);
+      const compressedKB = Math.round((compressedDataUrl.length * 3) / 4 / 1024);
+
+      setForm((prev) => ({ ...prev, image_url: compressedDataUrl }));
+      setCompressInfo(`บีบอัดไฟล์สำเร็จ: ${originalKB} KB → ${compressedKB} KB`);
+    } catch (err) {
+      alert('ไม่สามารถประมวลผลรูปภาพได้');
+    }
+  };
+
+  const handleCloseModal = () => {
+    setShowModal(false);
+    setCompressInfo('');
+    setForm({ name: '', category: 'ขาหมู', price: '', image_url: '' });
+  };
+
   const handleAddMenu = async (e) => {
     e.preventDefault();
     try {
@@ -40,8 +103,7 @@ export default function MenuManage() {
         price: Number(form.price),
         status: 'available',
       });
-      setForm({ name: '', category: 'ขาหมู', price: '', image_url: '' });
-      setShowModal(false);
+      handleCloseModal();
       fetchMenus();
     } catch (err) {
       alert(err.response?.data?.message || 'เพิ่มเมนูไม่สำเร็จ');
@@ -236,20 +298,56 @@ export default function MenuManage() {
                   />
                 </div>
               </div>
+
+              {/* ส่วนอัปโหลดรูปภาพ + บีบอัดอัตโนมัติ */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">ลิงก์รูปภาพ (ไม่บังคับ)</label>
-                <input
-                  type="url"
-                  placeholder="https://..."
-                  value={form.image_url}
-                  onChange={(e) => setForm({ ...form, image_url: e.target.value })}
-                  className="w-full px-3.5 py-2 border border-gray-300 rounded-xl outline-none focus:border-[#6B1D1D]"
-                />
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  รูปภาพเมนูอาหาร (ย่อขนาดอัตโนมัติ)
+                </label>
+                <label className="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:bg-stone-50 transition overflow-hidden relative">
+                  {form.image_url ? (
+                    <img
+                      src={form.image_url}
+                      alt="Preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center text-gray-500 text-xs">
+                      <Upload className="w-6 h-6 mb-1 text-[#6B1D1D]" />
+                      <span className="font-semibold">คลิกเพื่อเลือกรูปภาพจากเครื่อง</span>
+                      <span className="text-gray-400 mt-0.5">รองรับ JPG, PNG (บีบอัดให้อัตโนมัติ)</span>
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {compressInfo && (
+                  <p className="text-xs text-emerald-700 font-medium mt-1.5 flex items-center gap-1">
+                    <ImageIcon className="w-3.5 h-3.5" /> {compressInfo}
+                  </p>
+                )}
+
+                {/* ช่องใส่ URL สำรอง (กรณีไม่ได้อัปโหลดไฟล์) */}
+                {!compressInfo && (
+                  <input
+                    type="url"
+                    placeholder="หรือวางลิงก์รูปภาพ https://..."
+                    value={form.image_url}
+                    onChange={(e) => setForm({ ...form, image_url: e.target.value })}
+                    className="w-full mt-2 px-3.5 py-1.5 border border-gray-300 rounded-xl text-xs outline-none focus:border-[#6B1D1D]"
+                  />
+                )}
               </div>
+
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={handleCloseModal}
                   className="px-4 py-2 rounded-xl text-sm text-gray-600 hover:bg-gray-100 cursor-pointer"
                 >
                   ยกเลิก

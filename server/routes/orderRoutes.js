@@ -5,6 +5,7 @@ const Recipe = require('../models/Recipe');
 const Ingredient = require('../models/Ingredient');
 const Transaction = require('../models/Transaction');
 const { protect, authorize } = require('../middleware/authMiddleware');
+const { convertUnit } = require('../utils/unitConverter');
 
 const router = express.Router();
 
@@ -36,17 +37,23 @@ router.post('/', async (req, res) => {
       total_amount += menu.price * item.quantity;
       orderItems.push({
         menu_id: menu._id,
-        menu_name: menu.name, // เปลี่ยนให้ตรงกับ Order.js
+        menu_name: menu.name,
         price: menu.price,
         quantity: item.quantity,
         note: item.note || '',
       });
 
-      // ตัดสต็อกวัตถุดิบตามสูตร (Recipe) ของเมนูนี้
+      // ตัดสต็อกวัตถุดิบตามสูตร (Recipe) ของเมนูนี้ พร้อมแปลงหน่วยอัตโนมัติ
       const recipe = await Recipe.findOne({ menu_id: menu._id });
       if (recipe && recipe.ingredients_used.length > 0) {
         for (const ing of recipe.ingredients_used) {
-          const totalDeduct = ing.amount * item.quantity;
+          const stockItem = await Ingredient.findById(ing.ingredient_id);
+          if (!stockItem) continue;
+
+          // แปลงหน่วยจากสูตร (เช่น กรัม) -> หน่วยในคลัง (เช่น กิโลกรัม)
+          const convertedPerDish = convertUnit(ing.amount, ing.unit, stockItem.unit);
+          const totalDeduct = Number((convertedPerDish * item.quantity).toFixed(4));
+
           const updatedIng = await Ingredient.findByIdAndUpdate(
             ing.ingredient_id,
             { $inc: { quantity: -totalDeduct } },
@@ -60,15 +67,15 @@ router.post('/', async (req, res) => {
           }
         }
       }
-    }
+    } // <-- จบลูป for (const item of items) ตรงนี้
 
     const order_number = `ORD-${Date.now().toString().slice(-6)}`;
 
     const newOrder = await Order.create({
       order_number,
-      table_number, // เปลี่ยนให้ตรงกับ Order.js
+      table_number,
       items: orderItems,
-      total_amount, // เปลี่ยนให้ตรงกับ Order.js
+      total_amount,
       status: 'pending',
     });
 

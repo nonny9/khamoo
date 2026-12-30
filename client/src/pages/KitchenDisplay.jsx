@@ -1,20 +1,47 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
-import { Clock, ChefHat, CheckCircle2, Flame } from 'lucide-react';
+import { Clock, CheckCircle2, Flame, AlertCircle, X } from 'lucide-react';
 import AdminLayout from '../components/AdminLayout';
 import api from '../api/axios';
 
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+
+const STATUS_META = {
+  cooking: {
+    title: 'ยืนยันเริ่มทำอาหาร?',
+    actionLabel: 'ยืนยัน เริ่มทำเลย',
+    badgeText: 'กำลังปรุงอาหาร',
+    btnClass: 'bg-blue-600 hover:bg-blue-700',
+    iconClass: 'text-blue-600 bg-blue-100',
+  },
+  ready: {
+    title: 'ยืนยันทำอาหารเสร็จแล้ว?',
+    actionLabel: 'ยืนยัน พร้อมเสิร์ฟ',
+    badgeText: 'พร้อมเสิร์ฟ',
+    btnClass: 'bg-amber-500 hover:bg-amber-600',
+    iconClass: 'text-amber-600 bg-amber-100',
+  },
+  served: {
+    title: 'ยืนยันเสิร์ฟเรียบร้อย?',
+    actionLabel: 'ยืนยัน นำออกจากคิว',
+    badgeText: 'เสิร์ฟเรียบร้อย (นำออกจากหน้าจอครัว)',
+    btnClass: 'bg-emerald-600 hover:bg-emerald-700',
+    iconClass: 'text-emerald-600 bg-emerald-100',
+  },
+};
+
 export default function KitchenDisplay() {
   const [orders, setOrders] = useState([]);
+  const [confirmModal, setConfirmModal] = useState(null); // { order, nextStatus }
+  const [isUpdating, setIsUpdating] = useState(false);
 
   const fetchOrders = async () => {
     try {
       const res = await api.get('/orders');
-      // เรียงคิวจากเก่าไปใหม่ (มาก่อนทำก่อน) และแสดงเฉพาะรายการที่ยังไม่เสิร์ฟ
-      // แสดงเฉพาะรายการที่ยังไม่เสิร์ฟและไม่ถูกยกเลิก
-    const active = res.data
-    .filter((o) => o.status !== 'served' && o.status !== 'cancelled')
-    .reverse();
+      // เรียงคิวจากเก่าไปใหม่ (มาก่อนทำก่อน) และแสดงเฉพาะรายการที่ยังไม่เสิร์ฟและไม่ถูกยกเลิก
+      const active = res.data
+        .filter((o) => o.status !== 'served' && o.status !== 'cancelled')
+        .reverse();
       setOrders(active);
     } catch (err) {
       console.error(err);
@@ -25,7 +52,7 @@ export default function KitchenDisplay() {
     fetchOrders();
 
     // รับออเดอร์ใหม่เด้งเข้าหน้าจอครัวทันทีแบบ Real-time
-    const socket = io('http://localhost:5000');
+    const socket = io(SOCKET_URL);
     socket.on('new_order', () => fetchOrders());
     socket.on('order_status_updated', () => fetchOrders());
     socket.on('order_paid', () => fetchOrders());
@@ -33,7 +60,8 @@ export default function KitchenDisplay() {
     return () => socket.disconnect();
   }, []);
 
-  const handleNextStatus = async (order) => {
+  // เปิดป๊อปอัพยืนยันก่อนเปลี่ยนสถานะ
+  const openConfirmStatus = (order) => {
     const nextMap = {
       pending: 'cooking',
       cooking: 'ready',
@@ -42,11 +70,23 @@ export default function KitchenDisplay() {
     const nextStatus = nextMap[order.status];
     if (!nextStatus) return;
 
+    setConfirmModal({ order, nextStatus });
+  };
+
+  // กดยืนยันในป๊อปอัพเพื่อยิง API เปลี่ยนสถานะจริง
+  const confirmUpdateStatus = async () => {
+    if (!confirmModal) return;
+    const { order, nextStatus } = confirmModal;
+
+    setIsUpdating(true);
     try {
       await api.put(`/orders/${order._id}/status`, { status: nextStatus });
+      setConfirmModal(null);
       fetchOrders();
     } catch (err) {
       alert('อัปเดตสถานะไม่สำเร็จ');
+    } finally {
+      setIsUpdating(false);
     }
   };
 
@@ -95,7 +135,7 @@ export default function KitchenDisplay() {
                 </div>
                 {item.note && (
                   <p className="text-xs font-bold text-red-600 bg-red-50 px-2.5 py-1 rounded-lg mt-1">
-                    * {item.note}
+                    - {item.note}
                   </p>
                 )}
               </li>
@@ -103,9 +143,9 @@ export default function KitchenDisplay() {
           </ul>
         </div>
 
-        {/* ปุ่มเดียวขนาดใหญ่กดเปลี่ยนสถานะได้ทันที */}
+        {/* กดเพื่อเปิดป๊อปอัพยืนยันเปลี่ยนสถานะ */}
         <button
-          onClick={() => handleNextStatus(order)}
+          onClick={() => openConfirmStatus(order)}
           className={`w-full py-3 rounded-xl font-bold text-white text-sm shadow transition cursor-pointer ${
             order.status === 'pending'
               ? 'bg-blue-600 hover:bg-blue-700'
@@ -121,6 +161,8 @@ export default function KitchenDisplay() {
       </div>
     );
   };
+
+  const currentMeta = confirmModal ? STATUS_META[confirmModal.nextStatus] : null;
 
   return (
     <AdminLayout
@@ -182,6 +224,70 @@ export default function KitchenDisplay() {
           </div>
         </div>
       </div>
+
+      {/* ป๊อปอัพยืนยันการส่ง/เปลี่ยนสถานะออเดอร์ */}
+      {confirmModal && currentMeta && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl animate-fadeIn">
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div className={`p-2.5 rounded-xl ${currentMeta.iconClass}`}>
+                  <AlertCircle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-gray-900">{currentMeta.title}</h3>
+                  <p className="text-xs text-gray-500">
+                    โต๊ะ {confirmModal.order.table_number} • #{confirmModal.order.order_number}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* สรุปรายการอาหารที่จะยืนยัน */}
+            <div className="bg-stone-50 border border-stone-200 rounded-xl p-3.5 mb-4 space-y-1.5 max-h-48 overflow-y-auto">
+              {confirmModal.order.items.map((item, idx) => (
+                <div key={idx} className="flex justify-between text-sm font-semibold text-gray-800">
+                  <span>
+                    {item.menu_name}
+                    {item.note && <span className="text-red-600 text-xs ml-1.5">({item.note})</span>}
+                  </span>
+                  <span className="text-[#6B1D1D] font-bold">x{item.quantity}</span>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-xs text-gray-500 mb-5">
+              สถานะจะเปลี่ยนเป็น: <strong className="text-gray-800">{currentMeta.badgeText}</strong>
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={() => setConfirmModal(null)}
+                className="py-2.5 px-4 rounded-xl text-sm font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={confirmUpdateStatus}
+                className={`py-2.5 px-4 rounded-xl text-sm font-bold text-white shadow cursor-pointer disabled:opacity-60 ${currentMeta.btnClass}`}
+              >
+                {isUpdating ? 'กำลังบันทึก...' : currentMeta.actionLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AdminLayout>
   );
 }
