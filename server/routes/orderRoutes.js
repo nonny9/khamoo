@@ -66,15 +66,6 @@ router.post('/', async (req, res) => {
             const io = req.app.get('io');
             if (io) io.emit('low_stock_alert', updatedIng);
           }
-
-                    // แจ้งเตือนสถานะออเดอร์เปลี่ยนแบบ Real-time
-          const io = req.app.get('io');
-          if (io) io.emit('order_status_updated', order);
-
-          // ส่งแจ้งเตือนเข้าแชท LINE ลูกค้า (ถ้าเป็น Guest จะข้ามไปเอง)
-          sendOrderStatusNotification(order);
-
-          res.json(order);
         }
       }
     }
@@ -128,6 +119,9 @@ router.put('/:id/status', protect, authorize('Admin', 'Manager', 'Kitchen', 'Cas
     // แจ้งเตือนสถานะออเดอร์เปลี่ยนแบบ Real-time
     const io = req.app.get('io');
     if (io) io.emit('order_status_updated', order);
+
+    // ส่งแจ้งเตือนเข้าแชท LINE ลูกค้า (ถ้าเป็น Guest จะข้ามไปเอง)
+    sendOrderStatusNotification(order);
 
     res.json(order);
   } catch (error) {
