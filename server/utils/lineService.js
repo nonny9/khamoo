@@ -1,14 +1,4 @@
 const LINE_PUSH_URL = 'https://api.line.me/v2/bot/message/push';
-const sendOrderStatusNotification = async (order) => {
-  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-
-  console.log('LINE DEBUG:', {
-    hasToken: Boolean(token),
-    userId: order?.line_user_id,
-    status: order?.status,
-  });
-
-  if (!token || !order?.line_user_id) return;
 
 const STATUS_MESSAGES = {
   cooking: 'กำลังปรุงอาหารให้คุณอยู่ครับ',
@@ -19,6 +9,12 @@ const STATUS_MESSAGES = {
 
 const sendOrderStatusNotification = async (order) => {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+
+  console.log('LINE DEBUG:', {
+    hasToken: Boolean(token),
+    userId: order?.line_user_id,
+    status: order?.status,
+  });
 
   // ถ้าไม่มี Token หรือเป็นออเดอร์ Walk-in (Guest) ให้ข้ามไปเลยไม่ให้ Error
   if (!token || !order?.line_user_id) return;
@@ -54,6 +50,8 @@ const sendOrderStatusNotification = async (order) => {
     if (!res.ok) {
       const errText = await res.text();
       console.error('ส่งแจ้งเตือน LINE ไม่สำเร็จ:', res.status, errText);
+    } else {
+      console.log('ส่งแจ้งเตือน LINE สำเร็จ:', order.order_number);
     }
   } catch (error) {
     console.error('LINE Push Error:', error.message);
