@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const orderSchema = new mongoose.Schema({
   order_number: { type: String },
+  // 1-12 = โต๊ะหน้าร้าน, 0 = ออเดอร์กลับบ้าน (Takeaway)
   table_number: { type: Number, required: true },
   status: {
     type: String,
@@ -12,6 +13,7 @@ const orderSchema = new mongoose.Schema({
     {
       menu_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Menu', required: true },
       menu_name: { type: String, required: true },
+      category: { type: String, default: '' },
       quantity: { type: Number, required: true, min: 1 },
       price: { type: Number, required: true },
       note: { type: String, default: '' },

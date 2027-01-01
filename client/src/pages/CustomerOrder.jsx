@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import liff from '@line/liff';
@@ -23,6 +23,7 @@ export default function CustomerOrder() {
   const { tableNumber: paramTable } = useParams();
   const [searchParams] = useSearchParams();
   const tableNumber = paramTable || searchParams.get('table') || '1';
+  const storageKey = `active_order_ids_table_${tableNumber}`;
 
   const [menus, setMenus] = useState([]);
   const [selectedCat, setSelectedCat] = useState('ทั้งหมด');
@@ -36,6 +37,20 @@ export default function CustomerOrder() {
   const [lineProfile, setLineProfile] = useState(null);
   const [isInLine, setIsInLine] = useState(false);
 
+  const saveOrderIds = useCallback(
+    (orders) => {
+      const unpaidIds = orders
+        .filter((o) => o.payment_status !== 'paid')
+        .map((o) => o._id);
+      if (unpaidIds.length > 0) {
+        localStorage.setItem(storageKey, JSON.stringify([...new Set(unpaidIds)]));
+      } else {
+        localStorage.removeItem(storageKey);
+      }
+    },
+    [storageKey]
+  );
+
   const fetchMenus = async () => {
     try {
       const res = await api.get('/menus');
@@ -44,6 +59,32 @@ export default function CustomerOrder() {
       console.error(err);
     }
   };
+
+  // โหลดสถานะออเดอร์เดิมกลับมาเมื่อรีเฟรชหน้าเว็บ หรือเปิดกลับมาจากลิงก์ LINE
+  const restoreActiveOrders = useCallback(async () => {
+    try {
+      const urlIdsParam = searchParams.get('orderIds');
+      const urlIds = urlIdsParam ? urlIdsParam.split(',').filter(Boolean) : [];
+      const savedRaw = localStorage.getItem(storageKey);
+      const savedIds = savedRaw ? JSON.parse(savedRaw) : [];
+
+      const uniqueIds = [...new Set([...urlIds, ...savedIds])];
+      if (uniqueIds.length === 0) return;
+
+      const results = await Promise.all(
+        uniqueIds.map((id) => api.get(`/orders/${id}`).then((r) => r.data).catch(() => null))
+      );
+
+      const validUnpaid = results.filter((ord) => ord && ord.payment_status !== 'paid');
+      // เรียงจากออเดอร์ล่าสุดอยู่บน
+      validUnpaid.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+      setActiveOrders(validUnpaid);
+      saveOrderIds(validUnpaid);
+    } catch (err) {
+      console.error('โหลดออเดอร์เดิมไม่สำเร็จ:', err);
+    }
+  }, [searchParams, storageKey, saveOrderIds]);
 
   // เริ่มต้น LINE LIFF แบบไม่บังคับ (หุ้ม try/catch เพื่อให้ Guest ใช้งานได้ปกติ)
   useEffect(() => {
@@ -66,20 +107,38 @@ export default function CustomerOrder() {
 
   useEffect(() => {
     fetchMenus();
+    restoreActiveOrders();
 
     // เชื่อมต่อ Socket.io เพื่ออัปเดตเมนูหมด และสถานะอาหารของโต๊ะนี้แบบ Real-time
     const socket = io(SOCKET_URL);
     socket.on('menu_updated', () => fetchMenus());
+
     socket.on('order_status_updated', (updatedOrder) => {
       if (String(updatedOrder.table_number) === String(tableNumber)) {
-        setActiveOrders((prev) =>
-          prev.map((o) => (o._id === updatedOrder._id ? updatedOrder : o))
-        );
+        setActiveOrders((prev) => {
+          const exists = prev.some((o) => o._id === updatedOrder._id);
+          const next = exists
+            ? prev.map((o) => (o._id === updatedOrder._id ? updatedOrder : o))
+            : [updatedOrder, ...prev];
+          const filtered = next.filter((o) => o.payment_status !== 'paid');
+          saveOrderIds(filtered);
+          return filtered;
+        });
+      }
+    });
+
+    socket.on('order_paid', (paidOrder) => {
+      if (String(paidOrder.table_number) === String(tableNumber)) {
+        setActiveOrders((prev) => {
+          const remaining = prev.filter((o) => o._id !== paidOrder._id);
+          saveOrderIds(remaining);
+          return remaining;
+        });
       }
     });
 
     return () => socket.disconnect();
-  }, [tableNumber]);
+  }, [tableNumber, restoreActiveOrders, saveOrderIds]);
 
   // เพิ่มเมนูลงตะกร้าในคลิกเดียว
   const addToCart = (menu) => {
@@ -93,7 +152,14 @@ export default function CustomerOrder() {
       }
       return [
         ...prev,
-        { menu_id: menu._id, name: menu.name, price: menu.price, quantity: 1, note: '' },
+        {
+          menu_id: menu._id,
+          name: menu.name,
+          category: menu.category,
+          price: menu.price,
+          quantity: 1,
+          note: '',
+        },
       ];
     });
   };
@@ -124,11 +190,19 @@ export default function CustomerOrder() {
     try {
       const res = await api.post('/orders', {
         table_number: Number(tableNumber),
-        items: cart.map(({ menu_id, quantity, note }) => ({ menu_id, quantity, note })),
+        items: cart.map(({ menu_id, category, quantity, note }) => ({
+          menu_id,
+          quantity,
+          note: category === 'เครื่องดื่ม' ? '' : note,
+        })),
         line_user_id: lineProfile?.userId || null,
         line_display_name: lineProfile?.displayName || '',
       });
-      setActiveOrders((prev) => [res.data, ...prev]);
+      setActiveOrders((prev) => {
+        const next = [res.data, ...prev];
+        saveOrderIds(next);
+        return next;
+      });
       setCart([]);
       setShowCart(false);
       setOrderSuccess(true);
@@ -143,6 +217,11 @@ export default function CustomerOrder() {
   const filteredMenus = menus.filter(
     (m) => selectedCat === 'ทั้งหมด' || m.category === selectedCat
   );
+
+  // สร้างลิงก์ LINE LIFF พร้อมแนบ orderIds ที่ค้างอยู่
+  const activeOrderIdsQuery =
+    activeOrders.length > 0 ? `&orderIds=${activeOrders.map((o) => o._id).join(',')}` : '';
+  const liffOpenUrl = `https://liff.line.me/${LIFF_ID}?table=${tableNumber}${activeOrderIdsQuery}`;
 
   return (
     <div className="min-h-screen bg-[#FDFBF7] pb-28 max-w-lg mx-auto shadow-xl border-x border-stone-200">
@@ -199,7 +278,7 @@ export default function CustomerOrder() {
         ) : (
           !isInLine && LIFF_ID && (
             <a
-              href={`https://liff.line.me/${LIFF_ID}?table=${tableNumber}`}
+              href={liffOpenUrl}
               className="block text-center text-xs font-semibold text-[#06C755] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition"
             >
               เปิดผ่าน LINE เพื่อรับแจ้งเตือนสถานะอาหารและใบเสร็จ
@@ -215,7 +294,7 @@ export default function CustomerOrder() {
         </div>
       )}
 
-      {/* แถบติดตามสถานะออเดอร์ของโต๊ะนี้ (แสดงทันทีเมื่อสั่งแล้ว) */}
+      {/* แถบติดตามสถานะออเดอร์ของโต๊ะนี้ (แสดงทันทีเมื่อสั่งแล้วและไม่หายเมื่อรีเฟรช) */}
       {activeOrders.length > 0 && (
         <div className="p-4 mt-2 bg-amber-50 border-y border-amber-200">
           <p className="text-xs font-bold text-amber-900 mb-2">สถานะออเดอร์โต๊ะ {tableNumber}</p>
@@ -232,7 +311,7 @@ export default function CustomerOrder() {
                   </p>
                 </div>
                 <span
-                  className={`px-3 py-1.5 rounded-full font-bold flex items-center gap-1 ${
+                  className={`px-3 py-1.5 rounded-full font-bold flex items-center gap-1 shrink-0 ${
                     ord.status === 'pending'
                       ? 'bg-blue-100 text-blue-700'
                       : ord.status === 'cooking'
@@ -374,16 +453,19 @@ export default function CustomerOrder() {
                       </button>
                     </div>
                   </div>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <MessageSquarePlus className="w-4 h-4 text-gray-400 shrink-0" />
-                    <input
-                      type="text"
-                      placeholder="หมายเหตุ เช่น ไม่ผักดอง, เผ็ดน้อย, ไข่ดาว..."
-                      value={item.note}
-                      onChange={(e) => updateNote(item.menu_id, e.target.value)}
-                      className="w-full text-xs bg-white px-3 py-1.5 rounded-lg border border-stone-200 outline-none focus:border-[#6B1D1D]"
-                    />
-                  </div>
+                  {/* ซ่อนช่องหมายเหตุสำหรับเครื่องดื่ม */}
+                  {item.category !== 'เครื่องดื่ม' && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <MessageSquarePlus className="w-4 h-4 text-gray-400 shrink-0" />
+                      <input
+                        type="text"
+                        placeholder="หมายเหตุ เช่น ไม่ผักดอง, เผ็ดน้อย, ไข่ดาว..."
+                        value={item.note}
+                        onChange={(e) => updateNote(item.menu_id, e.target.value)}
+                        className="w-full text-xs bg-white px-3 py-1.5 rounded-lg border border-stone-200 outline-none focus:border-[#6B1D1D]"
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

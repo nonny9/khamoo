@@ -182,19 +182,28 @@ export default function AdminLayout({ children, title, subtitle }) {
             {filteredMenu.map((item) => {
               const Icon = item.icon;
               const isActive = location.pathname === item.path;
+              const isKitchen = item.path === '/kitchen';
               return (
                 <Link
                   key={item.path}
                   to={item.path}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition ${
+                  className={`flex items-center justify-between px-4 py-2.5 rounded-xl text-sm font-medium transition ${
                     isActive
                       ? 'bg-[#7D2222] text-white shadow-sm border-l-4 border-amber-400'
                       : 'text-red-100/80 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <div className="flex items-center gap-3">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </div>
+
+                  {isKitchen && pendingOrders.length > 0 && (
+                    <span className="min-w-[22px] h-[22px] px-1.5 bg-amber-400 text-[#5A1515] text-xs font-bold rounded-full flex items-center justify-center shadow-sm animate-pulse">
+                      {pendingOrders.length}
+                    </span>
+                  )}
                 </Link>
               );
             })}

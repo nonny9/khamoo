@@ -26,6 +26,7 @@ router.post('/', async (req, res) => {
 
     let total_amount = 0;
     const orderItems = [];
+    let hasKitchenItem = false;
 
     // ตรวจสอบราคาและคำนวณยอดรวมจากฐานข้อมูลจริง
     for (const item of items) {
@@ -35,13 +36,18 @@ router.post('/', async (req, res) => {
         return res.status(400).json({ message: `เมนู "${menu.name}" หมดชั่วคราว` });
       }
 
+      if (menu.category !== 'เครื่องดื่ม') {
+        hasKitchenItem = true;
+      }
+
       total_amount += menu.price * item.quantity;
       orderItems.push({
         menu_id: menu._id,
         menu_name: menu.name,
+        category: menu.category,
         price: menu.price,
         quantity: item.quantity,
-        note: item.note || '',
+        note: menu.category === 'เครื่องดื่ม' ? '' : (item.note || ''),
       });
 
       // ตัดสต็อกวัตถุดิบตามสูตร (Recipe) ของเมนูนี้ พร้อมแปลงหน่วยอัตโนมัติ
@@ -72,12 +78,15 @@ router.post('/', async (req, res) => {
 
     const order_number = `ORD-${Date.now().toString().slice(-6)}`;
 
+    // ถ้าออเดอร์นี้มีแต่เครื่องดื่มล้วน ให้เป็น served ทันที (ไม่ต้องไปค้างหน้าครัว)
+    const initialStatus = hasKitchenItem ? 'pending' : 'served';
+
     const newOrder = await Order.create({
       order_number,
       table_number,
       items: orderItems,
       total_amount,
-      status: 'pending',
+      status: initialStatus,
       line_user_id: line_user_id || null,
       line_display_name: line_display_name || '',
     });
@@ -105,7 +114,60 @@ router.get('/', protect, async (req, res) => {
   }
 });
 
-// 3. อัปเดตสถานะการทำอาหาร (ครัวกดเปลี่ยน: pending -> cooking -> ready -> served)
+// 3. ดึงออเดอร์ตาม ID (ให้ฝั่งลูกค้าใช้โหลดสถานะกลับมาหลังรีเฟรชหน้าเว็บหรือกลับมาจาก LINE)
+router.get('/:id', async (req, res) => {
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ message: 'ไม่พบข้อมูลออเดอร์นี้' });
+    res.json(order);
+  } catch (error) {
+    res.status(400).json({ message: 'รหัสออเดอร์ไม่ถูกต้อง' });
+  }
+});
+
+// 4. เพิ่มรายการลงในออเดอร์เดิม (สำหรับ POS เพิ่มเครื่องดื่ม/รายการเสริมเข้าบิลโต๊ะ)
+router.post('/:id/items', protect, authorize('Admin', 'Manager', 'Cashier'), async (req, res) => {
+  try {
+    const { items } = req.body;
+    if (!items || items.length === 0) {
+      return res.status(400).json({ message: 'กรุณาเลือกรายการที่ต้องการเพิ่ม' });
+    }
+
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ message: 'ไม่พบออเดอร์นี้' });
+    if (order.payment_status === 'paid') {
+      return res.status(400).json({ message: 'บิลนี้ชำระเงินแล้ว ไม่สามารถเพิ่มรายการได้' });
+    }
+
+    let addedTotal = 0;
+    for (const item of items) {
+      const menu = await Menu.findById(item.menu_id);
+      if (!menu) continue;
+
+      addedTotal += menu.price * item.quantity;
+      order.items.push({
+        menu_id: menu._id,
+        menu_name: menu.name,
+        category: menu.category,
+        price: menu.price,
+        quantity: item.quantity,
+        note: item.note || '',
+      });
+    }
+
+    order.total_amount += addedTotal;
+    await order.save();
+
+    const io = req.app.get('io');
+    if (io) io.emit('order_status_updated', order);
+
+    res.json(order);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 5. อัปเดตสถานะการทำอาหาร (ครัวกดเปลี่ยน: pending -> cooking -> ready -> served)
 router.put('/:id/status', protect, authorize('Admin', 'Manager', 'Kitchen', 'Cashier'), async (req, res) => {
   try {
     const { status } = req.body;
@@ -129,7 +191,7 @@ router.put('/:id/status', protect, authorize('Admin', 'Manager', 'Kitchen', 'Cas
   }
 });
 
-// ชำระเงินและปิดบิล
+// 6. ชำระเงินและปิดบิล
 router.post('/:id/pay', protect, authorize('Admin', 'Manager', 'Cashier'), async (req, res) => {
   try {
     const order = await Order.findById(req.params.id);
