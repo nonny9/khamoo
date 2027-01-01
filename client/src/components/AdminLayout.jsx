@@ -93,22 +93,60 @@ export default function AdminLayout({ children, title, subtitle }) {
 
     const socket = io(SOCKET_URL);
 
-    // เมื่อมีออเดอร์ใหม่เข้ามา -> เล่นเสียงแจ้งเตือน + รีเฟรชรายการ
-    socket.on('new_order', () => {
+    // เมื่อมีออเดอร์ใหม่เข้ามา -> เล่นเสียง + อัปเดตตัวเลขและรายการทันที ไม่ต้องรอ API
+    socket.on('new_order', (newOrder) => {
       if (soundEnabledRef.current) {
         playNotificationSound();
       }
-      fetchNotifications();
+
+      if (newOrder && newOrder._id && newOrder.status === 'pending') {
+        setPendingOrders((prev) =>
+          prev.some((o) => o._id === newOrder._id) ? prev : [newOrder, ...prev]
+        );
+      }
+
+      // หน่วง 400ms แล้วค่อยซิงค์ยอดกับฐานข้อมูลอีกครั้ง
+      setTimeout(() => fetchNotifications(), 400);
     });
 
-    // เมื่อมีการเปลี่ยนสถานะออเดอร์ หรือแจ้งเตือนวัตถุดิบใกล้หมด -> รีเฟรชรายการ
-    socket.on('order_status_updated', () => fetchNotifications());
-    socket.on('order_paid', () => fetchNotifications());
-    socket.on('low_stock_alert', () => {
+    // เมื่อมีการเปลี่ยนสถานะออเดอร์ -> อัปเดตออกจากคิวทันทีถ้าไม่ใช่ pending แล้ว
+    socket.on('order_status_updated', (updatedOrder) => {
+      if (updatedOrder && updatedOrder._id) {
+        setPendingOrders((prev) => {
+          if (updatedOrder.status === 'pending') {
+            return prev.some((o) => o._id === updatedOrder._id)
+              ? prev.map((o) => (o._id === updatedOrder._id ? updatedOrder : o))
+              : [updatedOrder, ...prev];
+          }
+          return prev.filter((o) => o._id !== updatedOrder._id);
+        });
+      }
+      setTimeout(() => fetchNotifications(), 400);
+    });
+
+    socket.on('order_paid', (paidOrder) => {
+      if (paidOrder && paidOrder._id) {
+        setPendingOrders((prev) => prev.filter((o) => o._id !== paidOrder._id));
+      }
+      setTimeout(() => fetchNotifications(), 400);
+    });
+
+    socket.on('low_stock_alert', (updatedIng) => {
       if (soundEnabledRef.current) {
         playNotificationSound();
       }
-      fetchNotifications();
+      if (updatedIng && updatedIng._id) {
+        setLowStockItems((prev) => {
+          const exists = prev.some((i) => i._id === updatedIng._id);
+          if (updatedIng.quantity <= updatedIng.min_threshold) {
+            return exists
+              ? prev.map((i) => (i._id === updatedIng._id ? updatedIng : i))
+              : [updatedIng, ...prev];
+          }
+          return prev.filter((i) => i._id !== updatedIng._id);
+        });
+      }
+      setTimeout(() => fetchNotifications(), 400);
     });
 
     return () => socket.disconnect();
@@ -335,7 +373,9 @@ export default function AdminLayout({ children, title, subtitle }) {
                             >
                               <div>
                                 <span className="font-bold text-xs text-gray-800">
-                                  โต๊ะ {order.table_number}
+                                  {Number(order.table_number) === 0
+                                    ? 'กลับบ้าน'
+                                    : `โต๊ะ ${order.table_number}`}
                                 </span>
                                 <span className="text-[11px] text-gray-500 ml-1.5">
                                   (#{order.order_number})
